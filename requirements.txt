@@ -1,3 +1,4 @@
 aiohttp>=3.9,<4
 anthropic>=0.39,<1
 twilio>=9,<10
+yfinance>=0.2.40,<1

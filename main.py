@@ -81,6 +81,9 @@ async def cron(request):
                 ta.send_sms(entry.get("text") or "", entry.get("to") or "")
             elif entry["kind"] == "call":
                 ta.place_call(entry.get("text") or "", entry.get("to") or "")
+            elif entry["kind"] == "stocks":
+                import stocks
+                telegram.send(entry.get("owner_chat_id") or telegram.OWNER_CHAT_ID, stocks.market_summary())
             remind.mark_fired(entry)
             fired += 1
         except Exception:

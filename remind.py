@@ -4,10 +4,12 @@ but since this runs on a free host that can sleep, there's no in-process job que
 every entry stores its next UTC fire time, and an external cron pings /cron (see main.py)
 once a minute; that handler fires anything due and reschedules dailies.
 
-Three kinds here (no 'autowork' -- that's laptop-only and out of scope for the cloud build):
+Four kinds here (no 'autowork' -- that's laptop-only and out of scope for the cloud build):
   - message: a Telegram text to the owner.
   - sms: a real text (Twilio) to the 'to' number.
   - call: a real phone call (Twilio) to the 'to' number that speaks the text.
+  - stocks: a fresh market summary (indices + today's top movers), generated live at
+    fire time and sent on Telegram -- its stored 'text' is just a placeholder, unused.
 """
 import uuid
 from datetime import datetime, timedelta, timezone as _tz
@@ -49,8 +51,8 @@ def _next_fire_utc(repeat, h, m, date_str, now_utc=None):
 
 
 def add(owner_chat_id, kind, repeat, time_str, text, date_str=None, to=None):
-    if kind not in ("message", "sms", "call"):
-        raise ValueError("kind must be 'message', 'sms' or 'call'")
+    if kind not in ("message", "sms", "call", "stocks"):
+        raise ValueError("kind must be 'message', 'sms', 'call' or 'stocks'")
     if repeat not in ("daily", "once"):
         raise ValueError("repeat must be 'daily' or 'once'")
     text = (text or "").strip()

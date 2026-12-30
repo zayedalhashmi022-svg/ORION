@@ -40,19 +40,26 @@ TOOLS = [
                                          "saved contact's name, or a number.",
      "input_schema": {"type": "object", "properties": {
          "to": {"type": "string"}, "message": {"type": "string"}}, "required": ["to", "message"]}},
-    {"name": "set_reminder", "description": "Schedule a reminder, text or call for later -- survives "
-                                            "restarts. kind: 'message' (Telegram text to the owner), "
-                                            "'sms' (real text), 'call' (real phone call).",
+    {"name": "set_reminder", "description": "Schedule a reminder, text, call or market update for "
+                                            "later -- survives restarts. kind: 'message' (Telegram "
+                                            "text to the owner), 'sms' (real text), 'call' (real "
+                                            "phone call), 'stocks' (a fresh market summary -- indices "
+                                            "+ today's top movers -- generated live each time it "
+                                            "fires, sent on Telegram; no 'text' needed for this kind).",
      "input_schema": {"type": "object", "properties": {
-         "kind": {"type": "string", "enum": ["message", "sms", "call"]},
+         "kind": {"type": "string", "enum": ["message", "sms", "call", "stocks"]},
          "repeat": {"type": "string", "enum": ["once", "daily"]},
          "time": {"type": "string", "description": "24-hour HH:MM, owner's local time (UAE, UTC+4)."},
          "date": {"type": "string", "description": "YYYY-MM-DD, only for a one-time reminder not "
                  "meant for today."},
-         "text": {"type": "string"},
+         "text": {"type": "string", "description": "Required for message/sms/call. Ignored for "
+                 "kind=stocks (content is generated fresh at fire time)."},
          "to": {"type": "string", "description": "Only for sms/call: 'me', a saved contact's name, "
                 "or +E.164. Defaults to the owner's own phone."}},
-         "required": ["kind", "repeat", "time", "text"]}},
+         "required": ["kind", "repeat", "time"]}},
+    {"name": "stock_check", "description": "Get a live snapshot of major market indices (S&P 500, "
+                                           "Dow, Nasdaq) and today's top gainers/losers right now.",
+     "input_schema": {"type": "object", "properties": {}}},
 ]
 
 
@@ -108,15 +115,19 @@ async def run_tool(name, args):
             to = resolve_to(args.get("to"), contacts)
             if not to:
                 return "No phone number for that."
+        text = str(args.get("text", "")) or ("Market summary" if kind == "stocks" else "")
         try:
             entry = remind.add(OWNER_CHAT_ID, kind, str(args.get("repeat", "once")),
-                               str(args.get("time", "09:00")), str(args.get("text", "")),
+                               str(args.get("time", "09:00")), text,
                                args.get("date") or None, to=to)
         except Exception as e:
             return f"Couldn't set that: {e}"
         when = ("every day" if entry["repeat"] == "daily"
                 else (f"on {entry['date']}" if entry.get("date") else "soon"))
         return f"Set ({entry['kind']}) for {when} at {entry['time']}."
+    if name == "stock_check":
+        import stocks
+        return await asyncio.to_thread(stocks.market_summary)
     return f"Unknown tool {name}."
 
 
