@@ -27,9 +27,27 @@ import groq_stt
 import phone
 import remind
 import telegram
+import tts
 
 # Must match the G2 plugin's app.json network whitelist entry exactly.
 GLASSES_ORIGIN = os.getenv("GLASSES_ORIGIN", "*")
+
+# Short replies come back as a spoken voice note; longer ones stay as text (a long
+# voice note is annoying to sit through, and TTS cost/latency both grow with length).
+TTS_VOICE_NOTE_MAX_CHARS = int(os.getenv("TTS_VOICE_NOTE_MAX_CHARS", "300"))
+
+
+async def reply_to_telegram(chat_id, reply):
+    """Speaks short replies as a voice note, falls back to text for long replies or
+    if speech synthesis fails for any reason."""
+    if tts.ready() and 0 < len(reply) <= TTS_VOICE_NOTE_MAX_CHARS:
+        try:
+            audio = await tts.synthesize(reply)
+            if telegram.send_audio(chat_id, audio):
+                return
+        except Exception:
+            log.exception("TTS failed, falling back to text")
+    telegram.send(chat_id, reply)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("orion.cloud")
@@ -74,7 +92,7 @@ async def telegram_webhook(request):
         telegram.send(chat_id, "Removed." if ok else "Usage: /unremind <id> -- see ids with /reminders")
         return web.Response(text="ok")
     reply = await brain.chat(text)
-    telegram.send(chat_id, reply)
+    await reply_to_telegram(chat_id, reply)
     return web.Response(text="ok")
 
 

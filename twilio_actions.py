@@ -11,7 +11,7 @@ TWILIO_SID = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
 TWILIO_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
 TWILIO_FROM = os.getenv("TWILIO_FROM_NUMBER", "").strip()
 MY_PHONE = os.getenv("MY_PHONE_NUMBER", "").strip()
-CALL_VOICE = os.getenv("CALL_VOICE", "Polly.Matthew")
+CALL_VOICE = os.getenv("CALL_VOICE", "Polly.Brian-Neural")  # calm, deep, JARVIS-ish British neural voice
 NAME = os.getenv("ORION_NAME", "ORION")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")  # this service's own https URL, e.g. https://orion.onrender.com
 
