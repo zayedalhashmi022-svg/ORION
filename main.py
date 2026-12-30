@@ -11,8 +11,11 @@ Routes:
                           to fire due reminders and keep this instance responsive
   POST /glasses/voice  -- the Even Realities G2 plugin: WAV audio in, a transcribed-
                           and-answered reply out (CORS-enabled for the glasses WebView)
+  POST /glasses/command -- quick glasses shortcuts (menu taps): {"cmd": "stocks"|
+                          "reminders"} in, a plain-text reply out, no AI/voice involved
   GET  /health         -- just returns "ok"
 """
+import asyncio
 import base64
 import logging
 import os
@@ -132,6 +135,36 @@ async def glasses_voice_options(request):
     return resp
 
 
+def _reminders_text():
+    items = remind.list_all()
+    if not items:
+        return "No reminders set."
+    lines = ["Reminders:"]
+    for it in items:
+        when = "daily" if it["repeat"] == "daily" else (it.get("date") or "once")
+        lines.append(f"- {it['kind']} {when} {it['time']}: {it['text']}")
+    return "\n".join(lines)
+
+
+async def glasses_command(request):
+    """Quick glasses shortcuts (menu taps / double-tap) that skip the AI brain and
+    voice entirely, since we already know exactly what's being asked."""
+    try:
+        body = await request.json()
+        cmd = str(body.get("cmd", "")).strip()
+        if cmd == "stocks":
+            import stocks
+            reply = await asyncio.to_thread(stocks.market_summary)
+        elif cmd == "reminders":
+            reply = _reminders_text()
+        else:
+            return _cors_json({"error": f"Unknown command: {cmd}"})
+        return _cors_json({"reply": reply})
+    except Exception as e:
+        log.exception("glasses_command failed")
+        return _cors_json({"error": f"Something went wrong: {e}"})
+
+
 def main():
     app = web.Application()
     app.add_routes([
@@ -144,6 +177,8 @@ def main():
         web.post("/cron", cron),
         web.post("/glasses/voice", glasses_voice),
         web.options("/glasses/voice", glasses_voice_options),
+        web.post("/glasses/command", glasses_command),
+        web.options("/glasses/command", glasses_voice_options),
     ])
     log.info("orion-cloud starting on port %s", PORT)
     web.run_app(app, port=PORT)
