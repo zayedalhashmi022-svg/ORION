@@ -9,17 +9,24 @@ Routes:
                              config at <this service's URL>/voice)
   GET|POST /cron       -- pinged every minute by a free external cron (e.g. cron-job.org)
                           to fire due reminders and keep this instance responsive
+  POST /glasses/voice  -- the Even Realities G2 plugin: WAV audio in, a transcribed-
+                          and-answered reply out (CORS-enabled for the glasses WebView)
   GET  /health         -- just returns "ok"
 """
+import base64
 import logging
 import os
 
 from aiohttp import web
 
 import brain
+import groq_stt
 import phone
 import remind
 import telegram
+
+# Must match the G2 plugin's app.json network whitelist entry exactly.
+GLASSES_ORIGIN = os.getenv("GLASSES_ORIGIN", "*")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("orion.cloud")
@@ -91,6 +98,40 @@ async def cron(request):
     return web.Response(text=f"ok ({fired} fired)")
 
 
+async def glasses_voice(request):
+    """The G2 plugin POSTs {"audio_base64": "<wav file, base64>"}; we transcribe (Groq
+    Whisper) and answer with the same AI brain as Telegram/phone. G2 has no speaker, so
+    the reply is always plain text for the display, never audio."""
+    try:
+        body = await request.json()
+        wav_bytes = base64.b64decode(body.get("audio_base64", ""))
+        if not wav_bytes:
+            return _cors_json({"error": "No audio received."})
+        text = await groq_stt.transcribe(wav_bytes)
+        if not text:
+            return _cors_json({"error": "Didn't catch anything."})
+        reply = await brain.chat(text)
+        return _cors_json({"reply": reply})
+    except Exception as e:
+        log.exception("glasses_voice failed")
+        return _cors_json({"error": f"Something went wrong: {e}"})
+
+
+def _cors_json(payload):
+    resp = web.json_response(payload)
+    resp.headers["Access-Control-Allow-Origin"] = GLASSES_ORIGIN
+    return resp
+
+
+async def glasses_voice_options(request):
+    """CORS preflight for the glasses app's fetch() (JSON body -> triggers OPTIONS)."""
+    resp = web.Response()
+    resp.headers["Access-Control-Allow-Origin"] = GLASSES_ORIGIN
+    resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
+
+
 def main():
     app = web.Application()
     app.add_routes([
@@ -101,6 +142,8 @@ def main():
         web.post("/wait", phone.wait),
         web.get("/cron", cron),
         web.post("/cron", cron),
+        web.post("/glasses/voice", glasses_voice),
+        web.options("/glasses/voice", glasses_voice_options),
     ])
     log.info("orion-cloud starting on port %s", PORT)
     web.run_app(app, port=PORT)
