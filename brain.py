@@ -14,7 +14,7 @@ import store
 import twilio_actions as phone_mod
 
 NAME = os.getenv("ORION_NAME", "ORION")
-AI_MODEL = os.getenv("AI_MODEL", "claude-sonnet-4-5")
+AI_MODEL = os.getenv("AI_MODEL", "claude-sonnet-5")
 ANTHROPIC_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 MY_PHONE = os.getenv("MY_PHONE_NUMBER", "").strip()
 OWNER_CHAT_ID = os.getenv("OWNER_CHAT_ID", "").strip()
