@@ -175,6 +175,12 @@ async def glasses_command(request):
             reply = await asyncio.to_thread(stocks.market_summary)
         elif cmd == "reminders":
             reply = _reminders_text()
+        elif cmd == "weather":
+            import weather
+            lat, lon = body.get("lat"), body.get("lon")
+            if lat is None or lon is None:
+                return _cors_json({"error": "No location given."})
+            reply = await asyncio.to_thread(weather.describe, lat, lon)
         else:
             return _cors_json({"error": f"Unknown command: {cmd}"})
         return _cors_json({"reply": reply})
