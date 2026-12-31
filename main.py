@@ -13,21 +13,33 @@ Routes:
                           and-answered reply out (CORS-enabled for the glasses WebView)
   POST /glasses/command -- quick glasses shortcuts (menu taps): {"cmd": "stocks"|
                           "reminders"} in, a plain-text reply out, no AI/voice involved
+  POST /photoshop/edit  -- the laptop app's edit_photo tool: a photo + instructions in,
+                          the edited photo out (via Pollinations' free image editor)
+  GET  /photoshop/img/{id} -- briefly hosts a photo at a public URL so Pollinations can
+                          fetch it (it edits by URL, not by upload); self-cleaning
   GET  /health         -- just returns "ok"
 """
 import asyncio
 import base64
 import logging
 import os
+import time
+import uuid
 
 from aiohttp import web
 
 import brain
 import groq_stt
 import phone
+import photoshop
 import remind
 import telegram
 import tts
+
+# how long a photo sits at its temporary public URL before it's purged, win or lose
+PHOTOSHOP_TTL = 600
+PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://orion-j9u6.onrender.com")
+_temp_images = {}  # id -> (bytes, expiry timestamp)
 
 # Must match the G2 plugin's app.json network whitelist entry exactly.
 GLASSES_ORIGIN = os.getenv("GLASSES_ORIGIN", "*")
@@ -189,6 +201,49 @@ async def glasses_command(request):
         return _cors_json({"error": f"Something went wrong: {e}"})
 
 
+def _purge_temp_images():
+    now = time.time()
+    for k in [k for k, (_, exp) in _temp_images.items() if exp < now]:
+        _temp_images.pop(k, None)
+
+
+async def photoshop_img(request):
+    """Serves a photo that was just POSTed to /photoshop/edit, so Pollinations' editor (which fetches
+    the input by URL, not by upload) can reach it. Not meant to be browsed -- just fetched once or twice
+    within a few minutes, then it's gone."""
+    _purge_temp_images()
+    img_id = request.match_info.get("id", "").split(".")[0]
+    entry = _temp_images.get(img_id)
+    if not entry:
+        return web.Response(status=404, text="not found or expired")
+    data, _ = entry
+    return web.Response(body=data, content_type="image/jpeg")
+
+
+async def photoshop_edit(request):
+    """The laptop app's edit_photo tool POSTs {"image_base64", "prompt"}; we host the photo briefly at a
+    public URL, ask Pollinations' free "kontext" model to apply the edit, and return the result."""
+    _purge_temp_images()
+    img_id = None
+    try:
+        body = await request.json()
+        raw = base64.b64decode(body.get("image_base64", "") or "")
+        prompt = str(body.get("prompt", "")).strip()
+        if not raw or not prompt:
+            return _cors_json({"error": "Missing photo or instructions."})
+        img_id = uuid.uuid4().hex
+        _temp_images[img_id] = (raw, time.time() + PHOTOSHOP_TTL)
+        image_url = f"{PUBLIC_BASE}/photoshop/img/{img_id}.jpg"
+        edited = await photoshop.edit(image_url, prompt)
+        return _cors_json({"image_base64": base64.b64encode(edited).decode()})
+    except Exception as e:
+        log.exception("photoshop_edit failed")
+        return _cors_json({"error": f"Something went wrong: {e}"})
+    finally:
+        if img_id:
+            _temp_images.pop(img_id, None)
+
+
 def main():
     app = web.Application()
     app.add_routes([
@@ -203,6 +258,9 @@ def main():
         web.options("/glasses/voice", glasses_voice_options),
         web.post("/glasses/command", glasses_command),
         web.options("/glasses/command", glasses_voice_options),
+        web.post("/photoshop/edit", photoshop_edit),
+        web.options("/photoshop/edit", glasses_voice_options),
+        web.get("/photoshop/img/{id}", photoshop_img),
     ])
     log.info("orion-cloud starting on port %s", PORT)
     web.run_app(app, port=PORT)
