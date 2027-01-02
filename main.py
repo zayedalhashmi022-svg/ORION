@@ -17,6 +17,8 @@ Routes:
                           the edited photo out (via Pollinations' free image editor)
   GET  /photoshop/img/{id} -- briefly hosts a photo at a public URL so Pollinations can
                           fetch it (it edits by URL, not by upload); self-cleaning
+  POST /comic/write, /comic/draw -- the G2 comics app: an idea or photos in, a script out;
+                          then one drawn panel per call
   GET  /health         -- just returns "ok"
 """
 import asyncio
@@ -29,7 +31,9 @@ import uuid
 from aiohttp import web
 
 import brain
+import comic
 import groq_stt
+import g2_features
 import phone
 import photoshop
 import remind
@@ -135,6 +139,8 @@ async def glasses_voice(request):
     """The G2 plugin POSTs {"audio_base64": "<wav file, base64>"}; we transcribe (Groq
     Whisper) and answer with the same AI brain as Telegram/phone. G2 has no speaker, so
     the reply is always plain text for the display, never audio."""
+    if os.getenv("G2_ACCESS_TOKEN") and not g2_features.authorized(request, "G2_ACCESS_TOKEN"):
+        return _cors_json({"error": "Pair ORION G2 in its phone settings."})
     try:
         body = await request.json()
         wav_bytes = base64.b64decode(body.get("audio_base64", ""))
@@ -161,7 +167,7 @@ async def glasses_voice_options(request):
     resp = web.Response()
     resp.headers["Access-Control-Allow-Origin"] = GLASSES_ORIGIN
     resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return resp
 
 
@@ -179,6 +185,8 @@ def _reminders_text():
 async def glasses_command(request):
     """Quick glasses shortcuts (menu taps / double-tap) that skip the AI brain and
     voice entirely, since we already know exactly what's being asked."""
+    if os.getenv("G2_ACCESS_TOKEN") and not g2_features.authorized(request, "G2_ACCESS_TOKEN"):
+        return _cors_json({"error": "Pair ORION G2 in its phone settings."})
     try:
         body = await request.json()
         cmd = str(body.get("cmd", "")).strip()
@@ -199,6 +207,34 @@ async def glasses_command(request):
     except Exception as e:
         log.exception("glasses_command failed")
         return _cors_json({"error": f"Something went wrong: {e}"})
+
+
+async def comic_write(request):
+    try:
+        body = await request.json()
+        idea = str(body.get("idea") or "")
+        if body.get("audio_base64"):
+            idea = await groq_stt.transcribe(base64.b64decode(body["audio_base64"]))
+            if not idea:
+                return _cors_json({"error": "Didn't catch that. Hold and say it again."})
+        return _cors_json(await comic.write(idea, body.get("mood") or "Funny", body.get("photos") or [],
+                                           body.get("style") or ""))
+    except RuntimeError as e:
+        return _cors_json({"error": str(e)})
+    except Exception:
+        log.exception("comic_write failed")
+        return _cors_json({"error": "ORION couldn't write that one. Try again."})
+
+
+async def comic_draw(request):
+    try:
+        body = await request.json()
+        return _cors_json({"image_base64": await comic.draw(body.get("draw"), body.get("seed"))})
+    except RuntimeError as e:
+        return _cors_json({"error": str(e)})
+    except Exception:
+        log.exception("comic_draw failed")
+        return _cors_json({"error": "That panel couldn't be drawn."})
 
 
 def _purge_temp_images():
@@ -245,7 +281,7 @@ async def photoshop_edit(request):
 
 
 def main():
-    app = web.Application()
+    app = web.Application(client_max_size=12 * 1024 * 1024)  # photos arrive as base64; the default is 1 MB
     app.add_routes([
         web.get("/health", health),
         web.post("/telegram", telegram_webhook),
@@ -254,10 +290,18 @@ def main():
         web.post("/wait", phone.wait),
         web.get("/cron", cron),
         web.post("/cron", cron),
+        web.post("/glasses/v2", g2_features.glasses),
+        web.options("/glasses/v2", g2_features.options),
+        web.post("/g2/agent/poll", g2_features.agent_poll),
+        web.post("/g2/agent/result", g2_features.agent_result),
         web.post("/glasses/voice", glasses_voice),
         web.options("/glasses/voice", glasses_voice_options),
         web.post("/glasses/command", glasses_command),
         web.options("/glasses/command", glasses_voice_options),
+        web.post("/comic/write", comic_write),
+        web.options("/comic/write", glasses_voice_options),
+        web.post("/comic/draw", comic_draw),
+        web.options("/comic/draw", glasses_voice_options),
         web.post("/photoshop/edit", photoshop_edit),
         web.options("/photoshop/edit", glasses_voice_options),
         web.get("/photoshop/img/{id}", photoshop_img),
